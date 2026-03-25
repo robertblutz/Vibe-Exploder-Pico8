@@ -5,13 +5,13 @@ start_x=56
 start_y=20
 enemy_spawn_count=3
 enemy_spawn_spacing=24
---[[side/cross enemy config
 side_swoop_start_x=64
 side_swoop_top_y=-8
-side_swoop_mid_y=80
+side_swoop_mid_y=60
 side_swoop_overshoot=20
-side_swoop_period=3
+side_swoop_period=3.5
 side_enemy_hp=10
+--[[cross enemy config
 cross_start_x=-8
 cross_end_x=136
 cross_top_y=-8
@@ -130,10 +130,10 @@ enemy_entities={}
 movement_behaviors={}
 fire_behaviors={}
 draw_behaviors={}
---side_slots={}
---side_fire_cfg=nil
---side_move_cfg=nil
---side_respawn_cd=0
+side_slots={}
+side_fire_cfg=nil
+side_move_cfg=nil
+side_respawn_cd=0
 --cross_e=nil
 --cross_respawn_cd=0
 
@@ -216,6 +216,20 @@ function build_entity_defs()
     spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
    }
   },
+  side={
+   kind="enemy",
+   hp_max=side_enemy_hp,
+   parts={},
+   hitboxes={{x=0,y=0,w=8,h=16}},
+   bullet_style={oc=bullet_outer_color,ic=bullet_inner_color},
+   draw={type="cross_rot",replace=true},
+   death_fx={
+    color=side_death_fx_color,max_r=side_death_fx_max_r,grow=side_death_fx_grow,
+    spark_color=side_death_spark_color,spark_count=side_death_spark_count,
+    spark_max_r=side_death_spark_max_r,spark_grow=side_death_spark_grow,
+    spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
+   }
+  },
 --[[cross entity
   cross={
    kind="enemy",
@@ -238,9 +252,9 @@ function build_entity_defs()
    },
    fire={
     type="enemy_cross_volley",
-    params={spawn_x=4,spawn_y=16,speed=cross_shot_speed}
+    params={spawn_x=4,spawn_y=16,spawn_cx=4,spawn_cy=8,speed=cross_shot_speed}
    },
-   draw={type="default_draw"},
+   draw={type="cross_rot",replace=true},
    death_fx={
     color=cross_death_fx_color,max_r=cross_death_fx_max_r,grow=cross_death_fx_grow,
     spark_color=cross_death_spark_color,spark_count=cross_death_spark_count,
@@ -290,18 +304,17 @@ function init_entity_state(e)
  if m.type=="enemy_osc" then
   e.state.base_x=e.x
   e.state.base_y=e.y
---[[side/cross init state
  elseif m.type=="enemy_swoop_cycle" then
   local mp=m.params
-  e.state.start_x=mp.start_x
-  e.state.far_x=e.x<mp.start_x and -mp.overshoot or (128+mp.overshoot)
+  e.state.start_x=e.x
+  e.state.far_x=e.x>=mp.start_x and -mp.overshoot or (128+mp.overshoot)
   e.state.top_y=mp.top_y
   e.state.mid_y=mp.mid_y
   e.state.cycle_t=0
   e.state.phase=1
-  e.state.swoop_fire=false
-  e.x=mp.start_x
+  e.state.facing_a=0.75
   e.y=mp.top_y
+--[[cross init state
  elseif m.type=="enemy_cross_swoop" then
   local mp=m.params
   e.state.cycle_t=0
@@ -341,23 +354,28 @@ movement_behaviors.enemy_osc=function(e)
  e.y=by+sin(t*p.bob_speed)*p.bob_amp
 end
 
---[[side/cross movement
 movement_behaviors.enemy_swoop_cycle=function(e)
  local p=get_move_cfg(e).params
  local s=e.state
+ local px,py=e.x,e.y
  s.cycle_t+=1/60
  local frac=min(1,s.cycle_t/p.period)
  if frac>=0.5 and s.phase==1 then
-  s.swoop_fire=true
   s.phase=2
  end
  e.x=s.start_x+(s.far_x-s.start_x)*frac
  e.y=s.top_y-(s.mid_y-s.top_y)*sin(frac*0.5)
+ local vx=e.x-px
+ local vy=e.y-py
+ if abs(vx)+abs(vy)>0 then
+  s.facing_a=0.75-atan2(vy,vx)
+ end
  if e.x<-16 or e.x>128 then
   e.alive=false
  end
 end
 
+--[[cross movement
 movement_behaviors.enemy_cross_swoop=function(e)
  local p=get_move_cfg(e).params
  local s=e.state
@@ -429,8 +447,6 @@ fire_behaviors.enemy_mode_cycle=function(e)
  end
 end
 
-draw_behaviors.default_draw=function(_e) end
-
 draw_behaviors.enemy_rot=function(e)
  local a=(e.state.facing_a or 0.75)-0.75
  local cx=e.x+8
@@ -450,6 +466,30 @@ draw_behaviors.enemy_rot=function(e)
  end
 end
 
+draw_behaviors.cross_rot=function(e)
+ local a=(e.state.facing_a or 0.75)-0.75
+ local cx=e.x+4
+ local cy=e.y+8
+ local ca,sa=cos(a),sin(a)
+ for dy=-15,15 do
+  for dx=-15,15 do
+   local rx=dx*ca+dy*sa
+   local ry=-dx*sa+dy*ca
+   local spx=flr(rx+4)
+   local spy=flr(ry+8)
+   if spx>=-8 and spx<=15 and spy>=0 and spy<=15 then
+    local c
+    if spx<8 then
+     c=sget(48+spx,spy)
+    elseif spy<8 then
+     c=sget(55-spx,spy)
+    else c=0 end
+    if c~=0 then pset(cx+dx,cy+dy,c) end
+   end
+  end
+ end
+end
+
 draw_behaviors.player_draw=function(e)
  if flr(t*60/3)%2==0 then
   pset(e.x+3,e.y+7,9)
@@ -461,15 +501,24 @@ draw_behaviors.player_draw=function(e)
 end
 
 
---[[side/cross fire
-fire_behaviors.enemy_burst_on_signal=function(e)
- local s=e.state
- if not s.swoop_fire then return end
- s.swoop_fire=false
+fire_behaviors.enemy_fire_forward=function(e)
  local p=get_fire_cfg(e).params
- fire_burst_from(e.x+p.spawn_x,e.y+p.spawn_y,p,get_bullet_style(e))
+ local s=e.state
+ s.fire_cd=(s.fire_cd or 0)-1/60
+ if s.fire_cd>0 then return end
+ s.fire_cd=p.delay
+ local sx,sy=rotated_spawn(e,p)
+ local fa=s.facing_a or 0.75
+ local bs=get_bullet_style(e)
+ add(bullets,{
+  x=sx,y=sy,
+  dx=cos(fa)*p.speed,
+  dy=sin(fa)*p.speed,
+  src="enemy",oc=bs.oc,ic=bs.ic
+ })
 end
 
+--[[cross fire
 fire_behaviors.enemy_cross_volley=function(e)
  local s=e.state
  if s.shots_done>=s.shots_target then return end
@@ -544,17 +593,14 @@ function remove_dead_entities()
  end
 end
 
---[[side enemy spawn
 function spawn_side_enemy_at(slot)
- local e=spawn_entity("enemy",slot.x,start_y,{
+ local e=spawn_entity("side",slot.x,start_y,{
   move=side_move_cfg,
-  fire=side_fire_cfg,
-  hp=side_enemy_hp
+  fire=side_fire_cfg
  })
  add(enemy_entities,e)
  slot.e=e
 end
---]]
 
 function spawn_enemy_death_fx(e)
  local hb=e.def.hitboxes[1]
@@ -582,7 +628,6 @@ function spawn_spark_shards(x0,y0,n)
  end
 end
 
---[[side/cross respawns
 function update_side_respawns()
  if not side_slots or #side_slots==0 then return end
  side_respawn_cd-=1/60
@@ -595,6 +640,7 @@ function update_side_respawns()
  end
 end
 
+--[[cross respawn
 function update_cross_respawns()
  if cross_e and cross_e.alive then return end
  cross_respawn_cd-=1/60
@@ -633,17 +679,17 @@ function _init()
  build_entity_defs()
  entities={}
  enemy_entities={}
- --side_slots={}
+ side_slots={}
  local center_i=flr((enemy_spawn_count+1)/2)
- --[[side/cross cfg
  side_fire_cfg={
-  type="enemy_burst_on_signal",
+  type="enemy_fire_forward",
   params={
-   spawn_x=bullet_spawn_x,
-   spawn_y=bullet_spawn_y,
-   bullets=burst_bullets,
-   spread=burst_spread,
-   speed=burst_speed
+   spawn_x=4,
+   spawn_y=16,
+   spawn_cx=4,
+   spawn_cy=8,
+   speed=aim_speed*1.25,
+   delay=6/60
   }
  }
  side_move_cfg={
@@ -656,18 +702,16 @@ function _init()
    period=side_swoop_period
   }
  }
- --]]
  for i=1,enemy_spawn_count do
   local ex=start_x+(i-(enemy_spawn_count+1)/2)*enemy_spawn_spacing
   local e=nil
   if i==center_i then
    e=spawn_entity("enemy",ex,start_y,{bullet_style={oc=8,ic=14}})
-  --[[else
-   local slot={x=ex,e=nil}
+  else
+   local slot={x=i<center_i and -8 or 128,e=nil}
    add(side_slots,slot)
-   e=spawn_entity("enemy",ex,start_y,{move=side_move_cfg,fire=side_fire_cfg,hp=side_enemy_hp})
+   e=spawn_entity("side",ex,start_y,{move=side_move_cfg,fire=side_fire_cfg})
    slot.e=e
-  end]]
   end
   if e then add(enemy_entities,e) end
  end
@@ -679,7 +723,7 @@ function _init()
  spark_shards={}
  cpu_max=0
  bullets_max=0
- --side_respawn_cd=side_swoop_period
+ side_respawn_cd=side_swoop_period
  --cross_e=nil
  --cross_respawn_cd=0
  player_hits=0
@@ -689,7 +733,7 @@ end
 function _update60()
  t=time()
  cycle_enemy_modes_once()
- --update_side_respawns()
+ update_side_respawns()
  --update_cross_respawns()
  update_entities()
 
@@ -808,9 +852,11 @@ end
 function rotated_spawn(e,p)
  local a=(e.state.facing_a or 0.75)-0.75
  local ca,sa=cos(a),sin(a)
- local ox=p.spawn_x-8
- local oy=p.spawn_y-4
- return e.x+8+ox*ca-oy*sa,e.y+4+ox*sa+oy*ca
+ local scx=p.spawn_cx or 8
+ local scy=p.spawn_cy or 4
+ local ox=p.spawn_x-scx
+ local oy=p.spawn_y-scy
+ return e.x+scx+ox*ca-oy*sa,e.y+scy+ox*sa+oy*ca
 end
 
 function fire_enemy_aimed(e,p,_s)
@@ -1090,8 +1136,8 @@ __gfx__
 0070070000666665000ee00000000000000000000b333bbb33344303000000000000000000000000000000000000000000000000000000000000000000000000
 000770000067776600e88e0000000000000000000b33333333344333000000000000000000000000000000000000000000000000000000000000000000000000
 000770000066777600e88e0000000000000000000bb3388883b88b38000000000000000000000000000000000000000000000000000000000000000000000000
-0070070000066676000ee000000000000000000000bb333883b88b38000000000000000000000000000000000000000000000000000000000000000000000000
-0000000000000666000000000000000000000000000bb33333b88b33000000000000000000000000000000000000000000000000000000000000000000000000
+007007000006667c000ee000000000000000000000bb333883b88b38000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000066c000000000000000000000000000bb33333b88b33000000000000000000000000000000000000000000000000000000000000000000000000
 00000000000000060000000000000000000000000000bbbbb3b88b3b000000000000000000000000000000000000000000000000000000000000000000000000
 00000000000550000000000000000000000000000000000003dbd300000000000000000000000000000000000000000000000000000000000000000000000000
 00000000000cc0000000000000000000000000000000000003ddd300000000000000000000000000000000000000000000000000000000000000000000000000
