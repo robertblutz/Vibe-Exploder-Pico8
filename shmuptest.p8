@@ -11,25 +11,6 @@ side_swoop_mid_y=60
 side_swoop_overshoot=20
 side_swoop_period=3.5
 side_enemy_hp=10
---[[cross enemy config
-cross_start_x=-8
-cross_end_x=136
-cross_top_y=-8
-cross_mid_y=55
-cross_period=4
-cross_hp=25
-cross_shots=30
-cross_shot_speed=1.2
-cross_respawn_delay=2
-cross_death_fx_color=14
-cross_death_fx_max_r=10
-cross_death_fx_grow=0.5
-cross_death_spark_color=7
-cross_death_spark_count=5
-cross_death_spark_max_r=4
-cross_death_spark_grow=0.25
-cross_death_spark_jitter=5
---]]
 
 move_lr_speed=0.0875
 move_lr_amp=40
@@ -110,10 +91,6 @@ spark_shard_speed=0.25
 spark_shards_per_spark=4
 
 show_perf=true
-cpu_max=0
-bullets_max=0
-player_hits=0
-enemy_hits=0
 
 mode_labels={"fan","burst","aim","rot","wave","str","seek"}
 t=0
@@ -134,8 +111,6 @@ side_slots={}
 side_fire_cfg=nil
 side_move_cfg=nil
 side_respawn_cd=0
---cross_e=nil
---cross_respawn_cd=0
 
 function build_entity_defs()
  entity_defs={
@@ -229,40 +204,7 @@ function build_entity_defs()
     spark_max_r=side_death_spark_max_r,spark_grow=side_death_spark_grow,
     spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
    }
-  },
---[[cross entity
-  cross={
-   kind="enemy",
-   hp_max=cross_hp,
-   parts={
-    {spr=5,dx=-8,dy=0},
-    {spr=6,dx=0,dy=0},
-    {spr=22,dx=0,dy=8},
-    {spr=5,dx=8,dy=0,fx=true}
-   },
-   hitboxes={{x=0,y=0,w=8,h=16}},
-   bullet_style={oc=14,ic=7},
-   move={
-    type="enemy_cross_swoop",
-    params={
-     start_x=cross_start_x,end_x=cross_end_x,
-     top_y=cross_top_y,mid_y=cross_mid_y,
-     period=cross_period,shots=cross_shots
-    }
-   },
-   fire={
-    type="enemy_cross_volley",
-    params={spawn_x=4,spawn_y=16,spawn_cx=4,spawn_cy=8,speed=cross_shot_speed}
-   },
-   draw={type="cross_rot",replace=true},
-   death_fx={
-    color=cross_death_fx_color,max_r=cross_death_fx_max_r,grow=cross_death_fx_grow,
-    spark_color=cross_death_spark_color,spark_count=cross_death_spark_count,
-    spark_max_r=cross_death_spark_max_r,spark_grow=cross_death_spark_grow,
-    spark_jitter=cross_death_spark_jitter,shards=spark_shards_per_spark
-   }
   }
---]]
  }
 end
 
@@ -314,15 +256,6 @@ function init_entity_state(e)
   e.state.phase=1
   e.state.facing_a=0.75
   e.y=mp.top_y
---[[cross init state
- elseif m.type=="enemy_cross_swoop" then
-  local mp=m.params
-  e.state.cycle_t=0
-  e.state.shots_target=0
-  e.state.shots_done=0
-  e.x=mp.start_x
-  e.y=mp.top_y
---]]
  end
  local f=get_fire_cfg(e)
  if f.type=="enemy_mode_cycle" then
@@ -374,21 +307,6 @@ movement_behaviors.enemy_swoop_cycle=function(e)
   e.alive=false
  end
 end
-
---[[cross movement
-movement_behaviors.enemy_cross_swoop=function(e)
- local p=get_move_cfg(e).params
- local s=e.state
- s.cycle_t+=1/60
- local frac=min(1,s.cycle_t/p.period)
- s.shots_target=min(p.shots,flr(frac*(p.shots+1)))
- e.x=p.start_x+(p.end_x-p.start_x)*frac
- e.y=p.top_y-(p.mid_y-p.top_y)*sin(frac*0.5)
- if s.cycle_t>=p.period then
-  e.alive=false
- end
-end
---]]
 
 fire_behaviors.player_fan_button=function(e)
  if btnp(4) then
@@ -518,24 +436,6 @@ fire_behaviors.enemy_fire_forward=function(e)
  })
 end
 
---[[cross fire
-fire_behaviors.enemy_cross_volley=function(e)
- local s=e.state
- if s.shots_done>=s.shots_target then return end
- local p=get_fire_cfg(e).params
- local sx=e.x+p.spawn_x
- local sy=e.y+p.spawn_y
- local nx,ny=aim_vec_from(sx,sy)
- local bs=get_bullet_style(e)
- add(bullets,{
-  x=sx,y=sy,
-  dx=nx*p.speed,dy=ny*p.speed,
-  src="enemy",oc=bs.oc,ic=bs.ic
- })
- s.shots_done+=1
-end
---]]
-
 function update_entities()
  for e in all(entities) do
   if e.alive then
@@ -570,8 +470,6 @@ function cycle_enemy_modes_once()
    s.fire_cd=0
   end
  end
- cpu_max=0
- bullets_max=0
  for i=#bullets,1,-1 do
   if bullets[i].src=="enemy" then deli(bullets,i) end
  end
@@ -639,17 +537,6 @@ function update_side_respawns()
   end
  end
 end
-
---[[cross respawn
-function update_cross_respawns()
- if cross_e and cross_e.alive then return end
- cross_respawn_cd-=1/60
- if cross_respawn_cd>0 then return end
- cross_respawn_cd=cross_respawn_delay
- cross_e=spawn_entity("cross",cross_start_x,cross_top_y)
- add(enemy_entities,cross_e)
-end
---]]
 
 function draw_entity(e)
  local flash=e.state.hit_flash>0
@@ -721,20 +608,13 @@ function _init()
  bullets={}
  hit_fx={}
  spark_shards={}
- cpu_max=0
- bullets_max=0
  side_respawn_cd=side_swoop_period
- --cross_e=nil
- --cross_respawn_cd=0
- player_hits=0
- enemy_hits=0
 end
 
 function _update60()
  t=time()
  cycle_enemy_modes_once()
  update_side_respawns()
- --update_cross_respawns()
  update_entities()
 
  for i=#bullets,1,-1 do
@@ -759,14 +639,12 @@ function _update60()
   local hit=false
   if b.src=="enemy" and bullet_hits_player(b) then
    spawn_hit_fx(b.x,b.y,nil,nil,player_hit_fx_grow,false)
-   player_hits+=1
    if player_e then player_e.state.hit_flash=hit_flash_frames end
    hit=true
   elseif b.src=="player" then
    local hit_e=bullet_hits_enemy_any(b)
    if hit_e then
     spawn_hit_fx(b.x,b.y,nil,nil,nil,true)
-    enemy_hits+=1
     hit_e.hp-=1
     hit_e.state.hit_flash=hit_flash_frames
     if hit_e.hp<=0 then
@@ -799,23 +677,8 @@ function _update60()
    deli(spark_shards,i)
   end
  end
- local enemy_b=enemy_bullet_count()
- if enemy_b>bullets_max then bullets_max=enemy_b end
- 
  remove_dead_entities()
 
-end
-
-function enemy_bullet_count()
- local n=0
- for b in all(bullets) do
-  if b.src=="enemy"
-   and b.x>=0 and b.x<=127
-   and b.y>=0 and b.y<=127 then
-   n+=1
-  end
- end
- return n
 end
 
 function seeker_count()
@@ -859,27 +722,26 @@ function rotated_spawn(e,p)
  return e.x+scx+ox*ca-oy*sa,e.y+scy+ox*sa+oy*ca
 end
 
-function fire_enemy_aimed(e,p,_s)
+function fire_enemy_spread(e,p,nx,ny)
  local ap=p.aim
- local sx,sy=rotated_spawn(e,p)
- local nx,ny=aim_vec_from(sx,sy)
  local bs=get_bullet_style(e)
+ local sx,sy=rotated_spawn(e,p)
  fire_spread_from(sx,sy,nx,ny,ap.bullets,ap.speed,ap.spread,bs.oc,bs.ic)
 end
 
-function fire_enemy_rotating(e,p,s)
- local ap=p.aim
- local bs=get_bullet_style(e)
+function fire_enemy_aimed(e,p,_s)
  local sx,sy=rotated_spawn(e,p)
- fire_spread_from(sx,sy,cos(s.spin_a),sin(s.spin_a),ap.bullets,ap.speed,ap.spread,bs.oc,bs.ic)
+ local nx,ny=aim_vec_from(sx,sy)
+ fire_enemy_spread(e,p,nx,ny)
+end
+
+function fire_enemy_rotating(e,p,s)
+ fire_enemy_spread(e,p,cos(s.spin_a),sin(s.spin_a))
  s.spin_a=(s.spin_a-p.rot.speed_deg/360)%1
 end
 
 function fire_enemy_wave(e,p,s)
- local ap=p.aim
- local bs=get_bullet_style(e)
- local sx,sy=rotated_spawn(e,p)
- fire_spread_from(sx,sy,cos(s.spin_a),sin(s.spin_a),ap.bullets,ap.speed,ap.spread,bs.oc,bs.ic)
+ fire_enemy_spread(e,p,cos(s.spin_a),sin(s.spin_a))
 end
 
 function fire_enemy_straight_group(e,p,_s)
@@ -1066,11 +928,8 @@ function _draw()
 
  if show_perf then
   local cpu_now=flr(stat(1)*100)
-  local enemy_b=enemy_bullet_count()
-  if cpu_now>cpu_max then cpu_max=cpu_now end
-  rectfill(0,0,127,11,1)
-  print("cpu:"..cpu_now.."% m:"..cpu_max.."% b:"..enemy_b.." mb:"..bullets_max,1,1,7)
-  print("p:"..player_hits.." e:"..enemy_hits.." m:"..enemy_mode_label(),1,7,8)
+  rectfill(0,0,127,5,1)
+  print("cpu:"..cpu_now.."% m:"..enemy_mode_label(),1,1,7)
  end
 end
 
@@ -1440,4 +1299,3 @@ __sfx__
 682000001895000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 __music__
 00 01024344
-
