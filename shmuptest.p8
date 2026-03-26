@@ -92,6 +92,16 @@ spark_shard_life_var=20
 spark_shard_speed=0.25
 spark_shards_per_spark=4
 
+tank_speed=14.4
+tank_body_hp=20
+tank_turret_hp=10
+tank_fire_delay_s=1.0
+tank_burst_n=3
+tank_burst_gap_s=0.1
+tank_bullet_speed=1.5
+tank_respawn_delay_s=2.0
+tank_min_sep=32
+
 show_perf=true
 
 mode_labels={"fan","burst","aim","rot","wave","str","seek"}
@@ -110,6 +120,7 @@ fire_behaviors={}
 draw_behaviors={}
 side_slots={}
 side_respawn_cd=0
+tank_slots={}
 mode_fire={}
 side_death_fx={
  color=side_death_fx_color,max_r=side_death_fx_max_r,grow=side_death_fx_grow,
@@ -215,6 +226,33 @@ function build_entity_defs()
    bullet_style={oc=bullet_outer_color,ic=bullet_inner_color},
    draw={type="cross_rot",replace=true},
    death_fx=side_death_fx
+  },
+  tank_body={
+   kind="enemy",
+   hp_max=tank_body_hp,
+   parts={},
+   hitboxes={{x=0,y=0,w=16,h=16}},
+   bullet_style={oc=bullet_outer_color,ic=bullet_inner_color},
+   move={type="tank_roll",params={speed=tank_speed}},
+   fire={type="none"},
+   draw={type="tank_body_draw",replace=true},
+   death_fx=side_death_fx
+  },
+  tank_turret={
+   kind="enemy",
+   hp_max=tank_turret_hp,
+   parts={},
+   hitboxes={{x=0,y=0,w=16,h=16}},
+   bullet_style={oc=bullet_outer_color,ic=bullet_inner_color},
+   move={type="tank_turret_follow"},
+   fire={type="tank_turret_fire",params={
+    burst_n=tank_burst_n,
+    burst_gap=tank_burst_gap_s,
+    speed=tank_bullet_speed,
+    delay=tank_fire_delay_s
+   }},
+   draw={type="tank_turret_draw",replace=true},
+   death_fx=side_death_fx
   }
  }
 end
@@ -315,6 +353,22 @@ movement_behaviors.enemy_swoop_cycle=function(e)
  end
 end
 
+movement_behaviors.tank_roll=function(e)
+ local p=get_move_cfg(e).params
+ e.y+=p.speed/60
+ if e.y>128 then e.alive=false end
+end
+
+movement_behaviors.tank_turret_follow=function(e)
+ local body=e.state.body_e
+ if not body or not body.alive then
+  e.alive=false
+  return
+ end
+ e.x=body.x
+ e.y=body.y
+end
+
 fire_behaviors.player_fan_button=function(e)
  if btnp(4) then
   fire_player_fan(e)
@@ -358,8 +412,8 @@ draw_behaviors.enemy_rot=function(e)
  local cx=e.x+8
  local cy=e.y+4
  local ca,sa=cos(a),sin(a)
- for dy=-9,9 do
-  for dx=-9,9 do
+ for dy=-8,8 do
+  for dx=-8,8 do
    local rx=dx*ca+dy*sa
    local ry=-dx*sa+dy*ca
    local spx=flr(rx+8)
@@ -377,8 +431,8 @@ draw_behaviors.cross_rot=function(e)
  local cx=e.x+4
  local cy=e.y+8
  local ca,sa=cos(a),sin(a)
- for dy=-15,15 do
-  for dx=-15,15 do
+ for dy=-14,14 do
+  for dx=-14,14 do
    local rx=dx*ca+dy*sa
    local ry=-dx*sa+dy*ca
    local spx=flr(rx+4)
@@ -407,6 +461,39 @@ draw_behaviors.player_draw=function(e)
 end
 
 
+draw_behaviors.tank_body_draw=function(e)
+ local bs=flr(t*3)%2==0 and 10 or 26
+ spr(bs,e.x,  e.y)
+ spr(bs,e.x+8,e.y,  1,1,true)
+ spr(bs,e.x,  e.y+8,1,1,false,true)
+ spr(bs,e.x+8,e.y+8,1,1,true, true)
+ local te=e.state.turret_e
+ if te and not te.alive then
+  spr(12,e.x+4,e.y+4)
+ end
+end
+
+draw_behaviors.tank_turret_draw=function(e)
+ -- sprite 11 = sheet x 88..95 y 0..7, sprite 27 = sheet x 88..95 y 8..15
+ -- right half mirrors left on x: sget(103-tx,ty)
+ local a=(e.state.turret_a or 0.25)-0.25
+ local cx=e.x+8
+ local cy=e.y+8
+ local ca,sa=cos(a),sin(a)
+ for dy=-8,8 do
+  for dx=-8,8 do
+   local rx=dx*ca+dy*sa
+   local ry=-dx*sa+dy*ca
+   local tx=flr(rx+8)
+   local ty=flr(ry+8)
+   if tx>=0 and tx<=15 and ty>=0 and ty<=15 then
+    local c=tx<8 and sget(88+tx,ty) or sget(103-tx,ty)
+    if c~=0 then pset(cx+dx,cy+dy,c) end
+   end
+  end
+ end
+end
+
 fire_behaviors.enemy_fire_forward=function(e)
  local p=get_fire_cfg(e).params
  local s=e.state
@@ -422,6 +509,35 @@ fire_behaviors.enemy_fire_forward=function(e)
   dy=sin(fa)*p.speed,
   src="enemy",oc=bs.oc,ic=bs.ic
  })
+end
+
+fire_behaviors.tank_turret_fire=function(e)
+ local p=get_fire_cfg(e).params
+ local s=e.state
+ s.fire_cd=(s.fire_cd or 0)-1/60
+ -- aim turret toward player every frame
+ local cx=e.x+8
+ local cy=e.y+8
+ local nx,ny=aim_vec_from(cx,cy)
+ s.turret_a=0.75-atan2(ny,nx)
+ if s.fire_cd>0 then return end
+ -- fire one bullet from rotated gun tip
+ s.burst_i=(s.burst_i or 0)+1
+ local a=s.turret_a-0.25
+ local ca,sa=cos(a),sin(a)
+ local bs=get_bullet_style(e)
+ add(bullets,{
+  x=cx+8*sa,y=cy-8*ca,
+  dx=cos(s.turret_a)*p.speed,
+  dy=sin(s.turret_a)*p.speed,
+  src="enemy",oc=bs.oc,ic=bs.ic
+ })
+ if s.burst_i>=p.burst_n then
+  s.burst_i=0
+  s.fire_cd=p.delay
+ else
+  s.fire_cd=p.burst_gap
+ end
 end
 
 function update_entities()
@@ -484,6 +600,38 @@ function spawn_side_enemy_at(slot)
  })
  add(enemy_entities,e)
  slot.e=e
+end
+
+function spawn_tank_at(slot,sy)
+ local bx=flr(rnd(113))
+ local body=spawn_entity("tank_body",bx,sy or -16)
+ local turret=spawn_entity("tank_turret",bx,sy or -16)
+ body.state.turret_e=turret
+ turret.state.body_e=body
+ add(enemy_entities,body)
+ add(enemy_entities,turret)
+ slot.e=body
+end
+
+function tank_spawn_clear()
+ for slot in all(tank_slots) do
+  if slot.e and slot.e.alive then
+   if slot.e.y<-16+tank_min_sep then return false end
+  end
+ end
+ return true
+end
+
+function update_tank_respawn()
+ for slot in all(tank_slots) do
+  if (not slot.e) or (not slot.e.alive) then
+   slot.cd-=1/60
+   if slot.cd<=0 and tank_spawn_clear() then
+    slot.cd=tank_respawn_delay_s
+    spawn_tank_at(slot)
+   end
+  end
+ end
 end
 
 function spawn_enemy_death_fx(e)
@@ -568,6 +716,12 @@ function _init()
   if e then add(enemy_entities,e) end
  end
  player_e=spawn_entity("player",56,96)
+ tank_slots={}
+ for i=0,2 do
+  local slot={e=nil,cd=tank_respawn_delay_s}
+  add(tank_slots,slot)
+  spawn_tank_at(slot,-16-i*29)
+ end
  bullets={}
  hit_fx={}
  spark_shards={}
@@ -578,6 +732,7 @@ function _update60()
  t=time()
  cycle_enemy_modes_once()
  update_side_respawns()
+ update_tank_respawn()
  update_entities()
 
  for i=#bullets,1,-1 do
@@ -854,9 +1009,12 @@ end
 function _draw()
  cls(0)
  for e in all(entities) do
-  if e.alive then
+  if e.alive and e~=player_e then
    draw_entity(e)
   end
+ end
+ if player_e and player_e.alive then
+  draw_entity(player_e)
  end
 
  for b in all(bullets) do
@@ -913,6 +1071,7 @@ end
 
 function bullet_hits_entity(b,e)
  if not e or not e.alive then return false end
+ if e.state.turret_e and e.state.turret_e.alive then return false end
  for hb in all(e.def.hitboxes) do
   if bullet_hits_rect(
    b,
@@ -945,22 +1104,22 @@ function spawn_hit_fx(bx,by,c,max_r,grow,jitter,top)
  })
 end
 __gfx__
-00000000000000550000000000000000000000000000000000044000000000000000000000000000000000000000000000000000000000000000000000000000
-00000000000000050000000000000000000000000bbbbb00b034430b000000000000000000000000000000000000000000000000000000000000000000000000
-0070070000666665000ee00000000000000000000b333bbb33344303000000000000000000000000000000000000000000000000000000000000000000000000
-000770000067776600e88e0000000000000000000b33333333344333000000000000000000000000000000000000000000000000000000000000000000000000
-000770000066777600e88e0000000000000000000bb3388883b88b38000000000000000000000000000000000000000000000000000000000000000000000000
-007007000006667c000ee000000000000000000000bb333883b88b38000000000000000000000000000000000000000000000000000000000000000000000000
-000000000000066c000000000000000000000000000bb33333b88b33000000000000000000000000000000000000000000000000000000000000000000000000
-00000000000000060000000000000000000000000000bbbbb3b88b3b000000000000000000000000000000000000000000000000000000000000000000000000
-00000000000550000000000000000000000000000000000003dbd300000000000000000000000000000000000000000000000000000000000000000000000000
-00000000000cc0000000000000000000000000000000000003ddd300000000000000000000000000000000000000000000000000000000000000000000000000
-00000000000cc00000000000000000000000000000000000003d3000000000000000000000000000000000000000000000000000000000000000000000000000
-000005550055550000000000000000000000000000000000003b3000000000000000000000000000000000000000000000000000000000000000000000000000
-00055666005555000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000
-05555555006556000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-00000000006556000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-00000011006006000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+00000000000000550000000000000000000000000000000000044000000000000000000000000000000000000000001500000090000000000000000000000000
+00000000000000050000000000000000000000000bbbbb00b034430b00000000000000000000000002220ddd0000001500988990000000000000000000000000
+0070070000666665000ee00000000000000000000b333bbb333443030000000000000000000000000555d666000000150098aa90000000000000000000000000
+000770000067776600e88e0000000000000000000b333333333443330000000000000000000000000222666600000015098aaaa0000000000000000000000000
+000770000066777600e88e0000000000000000000bb3388883b88b380000000000000000000000000555666600000461098aaa90000000000000000000000000
+007007000006667c000ee000000000000000000000bb333883b88b38000000000000000000000000022266110000466600998990000000000000000000000000
+000000000000066c000000000000000000000000000bb33333b88b33000000000000000000000000055561550004666100099900000000000000000000000000
+00000000000000060000000000000000000000000000bbbbb3b88b3b000000000000000000000000022261550004661100000000000000000000000000000000
+00000000000550000000000000000000000000000000000003dbd300000000000000000000000000000000000004666100000000000000000000000000000000
+00000000000cc0000000000000000000000000000000000003ddd30000000000000000000000000005550ddd0004666600000000000000000000000000000000
+00000000000cc00000000000000000000000000000000000003d30000000000000000000000000000222d6660000466600000000000000000000000000000000
+000005550055550000000000000000000000000000000000003b3000000000000000000000000000055566660000044400000000000000000000000000000000
+00055666005555000000000000000000000000000000000000030000000000000000000000000000022266660000000000000000000000000000000000000000
+05555555006556000000000000000000000000000000000000000000000000000000000000000000055566110000000000000000000000000000000000000000
+00000000006556000000000000000000000000000000000000000000000000000000000000000000022261550000000000000000000000000000000000000000
+00000011006006000000000000000000000000000000000000000000000000000000000000000000055561550000000000000000000000000000000000000000
 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -1254,3 +1413,4 @@ __sfx__
 682000001895000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 __music__
 00 01024344
+
