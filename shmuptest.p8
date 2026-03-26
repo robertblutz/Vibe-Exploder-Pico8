@@ -22,7 +22,7 @@ player_max_x=116
 player_min_y=0
 player_max_y=120
 
-fan_bullets=18
+fan_bullets=12
 fan_spread=120
 fan_speed=0.5
 a_alt_deg=5
@@ -34,10 +34,12 @@ rot_fire_delay_s=0.05
 burst_bullets=10
 burst_spread=90
 burst_speed=1
-aim_bullets=6
-aim_speed=1.25
-aim_spread_angle=5
-rotate_speed_deg=15
+aim_bullets=4
+aim_speed=1
+aim_spread_angle=15
+aim_jitter_deg=2
+rotate_speed_deg=25
+rot_step_deg=20
 str_bullets=10
 str_max_speed=1.5
 str_min_speed=0.5
@@ -93,12 +95,11 @@ spark_shards_per_spark=4
 show_perf=true
 
 mode_labels={"fan","burst","aim","rot","wave","str","seek"}
+mode_keys={"fan","burst","aim","rot","wave","straight","seek"}
 t=0
 bullets={}
 hit_fx={}
 spark_shards={}
-player_x=56
-player_y=96
 
 entity_defs={}
 entities={}
@@ -108,9 +109,29 @@ movement_behaviors={}
 fire_behaviors={}
 draw_behaviors={}
 side_slots={}
-side_fire_cfg=nil
-side_move_cfg=nil
 side_respawn_cd=0
+mode_fire={}
+side_death_fx={
+ color=side_death_fx_color,max_r=side_death_fx_max_r,grow=side_death_fx_grow,
+ spark_color=side_death_spark_color,spark_count=side_death_spark_count,
+ spark_max_r=side_death_spark_max_r,spark_grow=side_death_spark_grow,
+ spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
+}
+side_fire_cfg={
+ type="enemy_fire_forward",
+ params={
+  spawn_x=4,spawn_y=16,spawn_cx=4,spawn_cy=8,
+  speed=aim_speed*1.25,delay=6/60
+ }
+}
+side_move_cfg={
+ type="enemy_swoop_cycle",
+ params={
+  start_x=side_swoop_start_x,top_y=side_swoop_top_y,
+  mid_y=side_swoop_mid_y,overshoot=side_swoop_overshoot,
+  period=side_swoop_period
+ }
+}
 
 function build_entity_defs()
  entity_defs={
@@ -170,8 +191,8 @@ function build_entity_defs()
      spawn_y=bullet_spawn_y,
      fan={bullets=fan_bullets,spread=fan_spread,speed=fan_speed,alt_deg=a_alt_deg,delay=fan_fire_delay_s},
      burst={bullets=burst_bullets,spread=burst_spread,speed=burst_speed,delay=burst_fire_delay_s},
-     aim={bullets=aim_bullets,speed=aim_speed,spread=aim_spread_angle,delay=aim_fire_delay_s},
-     rot={speed_deg=rotate_speed_deg,delay=rot_fire_delay_s},
+     aim={bullets=aim_bullets,speed=aim_speed,spread=aim_spread_angle,jitter=aim_jitter_deg,delay=aim_fire_delay_s},
+     rot={step_deg=rot_step_deg,delay=rot_fire_delay_s},
      wave={min_deg=wave_min_deg,max_deg=wave_max_deg,speed_deg=rotate_speed_deg,delay=aim_fire_delay_s},
      straight={
       bullets=str_bullets,min_speed=str_min_speed,max_speed=str_max_speed,
@@ -184,12 +205,7 @@ function build_entity_defs()
     }
    },
    draw={type="enemy_rot",replace=true},
-   death_fx={
-    color=side_death_fx_color,max_r=side_death_fx_max_r,grow=side_death_fx_grow,
-    spark_color=side_death_spark_color,spark_count=side_death_spark_count,
-    spark_max_r=side_death_spark_max_r,spark_grow=side_death_spark_grow,
-    spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
-   }
+   death_fx=side_death_fx
   },
   side={
    kind="enemy",
@@ -198,12 +214,7 @@ function build_entity_defs()
    hitboxes={{x=0,y=0,w=8,h=16}},
    bullet_style={oc=bullet_outer_color,ic=bullet_inner_color},
    draw={type="cross_rot",replace=true},
-   death_fx={
-    color=side_death_fx_color,max_r=side_death_fx_max_r,grow=side_death_fx_grow,
-    spark_color=side_death_spark_color,spark_count=side_death_spark_count,
-    spark_max_r=side_death_spark_max_r,spark_grow=side_death_spark_grow,
-    spark_jitter=side_death_spark_jitter,shards=spark_shards_per_spark
-   }
+   death_fx=side_death_fx
   }
  }
 end
@@ -253,7 +264,6 @@ function init_entity_state(e)
   e.state.top_y=mp.top_y
   e.state.mid_y=mp.mid_y
   e.state.cycle_t=0
-  e.state.phase=1
   e.state.facing_a=0.75
   e.y=mp.top_y
  end
@@ -293,9 +303,6 @@ movement_behaviors.enemy_swoop_cycle=function(e)
  local px,py=e.x,e.y
  s.cycle_t+=1/60
  local frac=min(1,s.cycle_t/p.period)
- if frac>=0.5 and s.phase==1 then
-  s.phase=2
- end
  e.x=s.start_x+(s.far_x-s.start_x)*frac
  e.y=s.top_y-(s.mid_y-s.top_y)*sin(frac*0.5)
  local vx=e.x-px
@@ -317,13 +324,14 @@ end
 fire_behaviors.enemy_mode_cycle=function(e)
  local p=get_fire_cfg(e).params
  local s=e.state
+ local k=mode_keys[s.mode_i]
  s.fire_cd=max(0,s.fire_cd-1/60)
- if s.mode_i==3 or s.mode_i==6 then
+ if k=="aim" or k=="straight" then
   local nx,ny=aim_vec_from(e.x+p.spawn_x,e.y+p.spawn_y)
   s.facing_a=0.75-atan2(ny,nx)
- elseif s.mode_i==4 then
+ elseif k=="rot" then
   s.facing_a=s.spin_a
- elseif s.mode_i==5 then
+ elseif k=="wave" then
   local min_a=p.wave.min_deg/360
   local max_a=p.wave.max_deg/360
   s.spin_a=s.spin_a+s.wave_dir*p.wave.speed_deg/(360*p.wave.delay*60)
@@ -339,29 +347,9 @@ fire_behaviors.enemy_mode_cycle=function(e)
   s.facing_a=0.75
  end
 
- if s.fire_cd<=0 then
-  if s.mode_i==1 then
-   fire_enemy_fan(e,p,s)
-   s.fire_cd=p.fan.delay
-  elseif s.mode_i==2 then
-   fire_enemy_burst(e,p,s)
-   s.fire_cd=p.burst.delay
-  elseif s.mode_i==3 then
-   fire_enemy_aimed(e,p,s)
-   s.fire_cd=p.aim.delay
-  elseif s.mode_i==4 then
-   fire_enemy_rotating(e,p,s)
-   s.fire_cd=p.rot.delay
-  elseif s.mode_i==5 then
-   fire_enemy_wave(e,p,s)
-   s.fire_cd=p.wave.delay
-  elseif s.mode_i==6 then
-   fire_enemy_straight_group(e,p,s)
-   s.fire_cd=p.straight.delay
-  elseif s.mode_i==7 then
-   fire_enemy_seekers(e,p,s)
-   s.fire_cd=p.seek.delay
-  end
+  if s.fire_cd<=0 then
+  mode_fire[k](e,p,s)
+  s.fire_cd=p[k].delay
  end
 end
 
@@ -444,8 +432,6 @@ function update_entities()
    if e.state.hit_flash>0 then e.state.hit_flash-=1 end
   end
  end
-
- if player_e then player_x=player_e.x player_y=player_e.y end
 
  for e in all(entities) do
   if e.alive then
@@ -568,27 +554,6 @@ function _init()
  enemy_entities={}
  side_slots={}
  local center_i=flr((enemy_spawn_count+1)/2)
- side_fire_cfg={
-  type="enemy_fire_forward",
-  params={
-   spawn_x=4,
-   spawn_y=16,
-   spawn_cx=4,
-   spawn_cy=8,
-   speed=aim_speed*1.25,
-   delay=6/60
-  }
- }
- side_move_cfg={
-  type="enemy_swoop_cycle",
-  params={
-   start_x=side_swoop_start_x,
-   top_y=side_swoop_top_y,
-   mid_y=side_swoop_mid_y,
-   overshoot=side_swoop_overshoot,
-   period=side_swoop_period
-  }
- }
  for i=1,enemy_spawn_count do
   local ex=start_x+(i-(enemy_spawn_count+1)/2)*enemy_spawn_spacing
   local e=nil
@@ -603,8 +568,6 @@ function _init()
   if e then add(enemy_entities,e) end
  end
  player_e=spawn_entity("player",56,96)
- player_x=player_e.x
- player_y=player_e.y
  bullets={}
  hit_fx={}
  spark_shards={}
@@ -698,11 +661,11 @@ end
 function fire_enemy_fan(e,p,s)
  local fp=p.fan
  local bs=get_bullet_style(e)
- local center=s.a_alt_dir*fp.alt_deg
- fire_fan_core(
+ fire_arc_from(
   e.x+p.spawn_x,e.y+p.spawn_y,
+  0,1,
   fp.bullets,fp.spread,fp.speed,
-  0.25,center,0,1,
+  s.a_alt_dir*fp.alt_deg,0,
   "enemy",bs.oc,bs.ic
  )
  s.a_alt_dir=-s.a_alt_dir
@@ -722,26 +685,31 @@ function rotated_spawn(e,p)
  return e.x+scx+ox*ca-oy*sa,e.y+scy+ox*sa+oy*ca
 end
 
-function fire_enemy_spread(e,p,nx,ny)
- local ap=p.aim
+function fire_enemy_spread(e,p,cfg,nx,ny)
  local bs=get_bullet_style(e)
  local sx,sy=rotated_spawn(e,p)
- fire_spread_from(sx,sy,nx,ny,ap.bullets,ap.speed,ap.spread,bs.oc,bs.ic)
+ fire_arc_from(sx,sy,nx,ny,cfg.bullets,cfg.spread,cfg.speed,0,cfg.jitter or 0,"enemy",bs.oc,bs.ic)
 end
 
 function fire_enemy_aimed(e,p,_s)
  local sx,sy=rotated_spawn(e,p)
- local nx,ny=aim_vec_from(sx,sy)
- fire_enemy_spread(e,p,nx,ny)
+ fire_enemy_spread(e,p,p.aim,aim_vec_from(sx,sy))
 end
 
 function fire_enemy_rotating(e,p,s)
- fire_enemy_spread(e,p,cos(s.spin_a),sin(s.spin_a))
- s.spin_a=(s.spin_a-p.rot.speed_deg/360)%1
+ local bs=get_bullet_style(e)
+ local sx,sy=rotated_spawn(e,p)
+ add(bullets,{
+  x=sx,y=sy,
+  dx=cos(s.spin_a)*aim_speed,
+  dy=sin(s.spin_a)*aim_speed,
+  src="enemy",oc=bs.oc,ic=bs.ic
+ })
+ s.spin_a=(s.spin_a-p.rot.step_deg/360)%1
 end
 
 function fire_enemy_wave(e,p,s)
- fire_enemy_spread(e,p,cos(s.spin_a),sin(s.spin_a))
+ fire_enemy_spread(e,p,{bullets=p.aim.bullets,spread=p.aim.spread,speed=p.aim.speed},cos(s.spin_a),sin(s.spin_a))
 end
 
 function fire_enemy_straight_group(e,p,_s)
@@ -783,6 +751,16 @@ function fire_enemy_seekers(e,p,_s)
  end
 end
 
+mode_fire={
+ fan=fire_enemy_fan,
+ burst=fire_enemy_burst,
+ aim=fire_enemy_aimed,
+ rot=fire_enemy_rotating,
+ wave=fire_enemy_wave,
+ straight=fire_enemy_straight_group,
+ seek=fire_enemy_seekers
+}
+
 -- shared burst spawner used by all three burst fire behaviors
 function fire_burst_from(sx,sy,p,bs)
  for i=1,p.bullets do
@@ -806,19 +784,19 @@ function aim_vec_from(sx,sy)
  return vx/d,vy/d
 end
 
--- shared fan spawner: base_a=0.25 for enemy (down), -0.25 for player (up)
--- dy_sign=1 for downward, -1 for upward
-function fire_fan_core(sx,sy,n,spread,speed,base_a,center_deg,jitter_deg,dy_sign,src,oc,ic)
- local step=spread/(n-1)
- for i=0,n-1 do
+function fire_arc_from(sx,sy,nx,ny,n,spread,speed,center_deg,jitter_deg,src,oc,ic)
+ local step=n>1 and spread/(n-1) or 0
+ for i=1,n do
   if #bullets>=max_bullets then break end
-  local off_deg=-spread/2+i*step+center_deg
+  local off_deg=-spread/2+(i-1)*step+center_deg
   if jitter_deg>0 then off_deg+=rnd(jitter_deg*2)-jitter_deg end
-  local a=base_a+off_deg/360
+  local a=off_deg/360
+  local c=cos(a)
+  local s=sin(a)
   add(bullets,{
    x=sx,y=sy,
-   dx=cos(a)*speed,
-   dy=dy_sign*abs(sin(a)*speed),
+   dx=(nx*c-ny*s)*speed,
+   dy=(nx*s+ny*c)*speed,
    src=src,oc=oc,ic=ic
   })
  end
@@ -828,8 +806,8 @@ function fire_player_fan(e)
  local pf=player_e and player_e.def.fire.params or {
   bullets=player_fan_bullets,spread=player_fan_spread,speed=player_fan_speed,spawn_x=player_fan_spawn_x,spawn_y=player_fan_spawn_y
  }
- local x0=player_x
- local y0=player_y
+ local x0=player_e and player_e.x or 56
+ local y0=player_e and player_e.y or 96
  local oc=player_bullet_outer_color
  local ic=player_bullet_inner_color
  if e then
@@ -840,11 +818,11 @@ function fire_player_fan(e)
   oc=bs.oc
   ic=bs.ic
  end
- fire_fan_core(
+ fire_arc_from(
   x0+pf.spawn_x,y0+pf.spawn_y,
+  0,-1,
   pf.bullets,pf.spread,pf.speed,
-  -0.25,0,0,
-  -1,"player",oc,ic)
+  0,0,"player",oc,ic)
 end
 
 -- fires one straight salvo along a pre-computed unit direction
@@ -858,29 +836,6 @@ function fire_straight_from_cfg(sx,sy,nx,ny,cfg,oc,ic)
    x=sx,y=sy,
    dx=nx*spd,
    dy=ny*spd,
-   src="enemy",oc=oc,ic=ic
-  })
- end
-end
-
--- shared spread spawner used by rotating and wave fire behaviors
-function fire_spread_from(sx,sy,nx,ny,n,speed,jitter_deg,oc,ic)
- for i=1,n do
-  if #bullets>=max_bullets then break end
-  local dx=nx
-  local dy=ny
-  if jitter_deg>0 and n>1 then
-   local t2=(i-1)/(n-1)
-   local j=(-jitter_deg+t2*jitter_deg*2)/360
-   local c=cos(j)
-   local s=sin(j)
-   dx=nx*c-ny*s
-   dy=nx*s+ny*c
-  end
-  add(bullets,{
-   x=sx,y=sy,
-   dx=dx*speed,
-   dy=dy*speed,
    src="enemy",oc=oc,ic=ic
   })
  end
